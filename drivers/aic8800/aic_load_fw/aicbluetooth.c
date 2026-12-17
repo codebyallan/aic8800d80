@@ -431,7 +431,6 @@ static int aic_load_firmware(u32 ** fw_buf, const char *name, struct device *dev
 
     /* start to read from firmware file */
     buffer = vmalloc(size);
-    memset(buffer, 0, size);
     if(!buffer){
             *fw_buf=NULL;
             __putname(path);
@@ -439,6 +438,7 @@ static int aic_load_firmware(u32 ** fw_buf, const char *name, struct device *dev
             fp=NULL;
             return -1;
     }
+    memset(buffer, 0, size);
 
 
     #if LINUX_VERSION_CODE > KERNEL_VERSION(4, 13, 16)
@@ -468,8 +468,6 @@ static int aic_load_firmware(u32 ** fw_buf, const char *name, struct device *dev
     src = (u32*)buffer;
     //printk("malloc dst\n");
     dst = (u32*)vmalloc(size);
-    memset(dst, 0, size);
-
     if(!dst){
             *fw_buf=NULL;
             __putname(path);
@@ -479,6 +477,7 @@ static int aic_load_firmware(u32 ** fw_buf, const char *name, struct device *dev
             buffer=NULL;
             return -1;
     }
+    memset(dst, 0, size);
 
     for(i=0;i<(size/4);i++){
             dst[i] = src[i];
