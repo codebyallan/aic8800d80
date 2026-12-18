@@ -431,7 +431,6 @@ static int aic_load_firmware(u32 ** fw_buf, const char *name, struct device *dev
 
     /* start to read from firmware file */
     buffer = vmalloc(size);
-    memset(buffer, 0, size);
     if(!buffer){
             *fw_buf=NULL;
             __putname(path);
@@ -439,6 +438,7 @@ static int aic_load_firmware(u32 ** fw_buf, const char *name, struct device *dev
             fp=NULL;
             return -1;
     }
+	memset(buffer, 0, size);
 
 
     #if LINUX_VERSION_CODE > KERNEL_VERSION(4, 13, 16)
@@ -1193,80 +1193,139 @@ int aicbt_patch_table_free(struct aicbt_patch_table *head)
 	return 0;
 }
 
-struct aicbt_patch_table *aicbt_patch_table_alloc(struct aic_usb_dev *usbdev,const char *filename)
+static int aicbt_patch_table_parse(uint8_t *rawdata, size_t size,
+				  struct aicbt_patch_table **table)
+{
+	struct aicbt_patch_table *head = NULL;
+	struct aicbt_patch_table *cur = NULL;
+	struct aicbt_patch_table *new;
+	uint8_t *p = rawdata;
+	uint8_t *name;
+	uint8_t *end;
+	size_t remaining;
+	size_t data_size;
+	uint32_t type;
+	uint32_t len;
+	int ret = -EINVAL;
+
+	*table = NULL;
+	if (!rawdata || size < 16) {
+		pr_err("patch table is shorter than its tag\n");
+		return -EINVAL;
+	}
+
+	if (memcmp(p, AICBT_PT_TAG,
+		   sizeof(AICBT_PT_TAG) < 16 ? sizeof(AICBT_PT_TAG) : 16)) {
+		pr_err("TAG err\n");
+		return -EINVAL;
+	}
+
+	p += 16;
+	end = rawdata + size;
+	while (p < end) {
+		remaining = end - p;
+		if (remaining < 16) {
+			pr_err("patch table entry name is truncated\n");
+			goto err;
+		}
+		name = p;
+		p += 16;
+		remaining -= 16;
+
+		if (remaining < sizeof(type)) {
+			pr_err("patch table entry type is truncated\n");
+			goto err;
+		}
+		memcpy(&type, p, sizeof(type));
+		p += sizeof(type);
+		remaining -= sizeof(type);
+
+		if (remaining < sizeof(len)) {
+			pr_err("patch table entry length is truncated\n");
+			goto err;
+		}
+		memcpy(&len, p, sizeof(len));
+		p += sizeof(len);
+		remaining -= sizeof(len);
+
+		new = vzalloc(sizeof(*new));
+		if (!new) {
+			ret = -ENOMEM;
+			goto err;
+		}
+		if (head == NULL)
+			head = new;
+		else
+			cur->next = new;
+		cur = new;
+
+		cur->name = vzalloc(16);
+		if (!cur->name) {
+			ret = -ENOMEM;
+			goto err;
+		}
+		memcpy(cur->name, name, 16);
+		cur->type = type;
+		cur->len = len;
+
+		if (cur->type >= 1000 || cur->len == 0) {
+			cur->len = 0;
+			continue;
+		}
+
+		if ((size_t)cur->len > remaining / 8) {
+			pr_err("patch table entry data is truncated\n");
+			goto err;
+		}
+
+		data_size = (size_t)cur->len * 8;
+		cur->data = vzalloc(data_size);
+		if (!cur->data) {
+			ret = -ENOMEM;
+			goto err;
+		}
+		memcpy(cur->data, p, data_size);
+		p += data_size;
+	}
+
+	*table = head;
+	return 0;
+
+err:
+	aicbt_patch_table_free(head);
+	return ret;
+}
+
+struct aicbt_patch_table *
+aicbt_patch_table_alloc(struct aic_usb_dev *usbdev, const char *filename)
 {
 	struct device *dev = usbdev->dev;
 	struct aicbt_patch_table *head = NULL;
-	struct aicbt_patch_table *new = NULL;
-	struct aicbt_patch_table *cur = NULL;
 	int size;
-	int ret = 0;
-	uint8_t *rawdata=NULL;
-	uint8_t *p = NULL;
+	int ret;
+	uint8_t *rawdata = NULL;
 
 	/* load aic firmware */
 	size = aic_load_firmware((u32 **)&rawdata, filename, dev);
 
 	/* Copy the file on the Embedded side */
-	printk("### Upload %s fw_patch_table, size=%d\n", filename, size);
+	dev_info(dev, "### Upload %s fw_patch_table, size=%d\n", filename, size);
 
-	if (size <= 0) {
-		printk("wrong size of firmware file\n");
-		ret = -1;
-		goto err;
+	if (size <= 0 || !rawdata) {
+		dev_err(dev, "wrong size of firmware file\n");
+		if (rawdata)
+			vfree(rawdata);
+		return NULL;
 	}
 
-	p = rawdata;
-
-	if (memcmp(p, AICBT_PT_TAG, sizeof(AICBT_PT_TAG) < 16 ? sizeof(AICBT_PT_TAG) : 16)) {
-		printk("TAG err\n");
-		ret = -1;
-		goto err;
-	}
-	p += 16;
-
-	while (p - rawdata < size) {
-		//printk("size = %d  p - rawdata = %d \r\n", size, p - rawdata);
-		new = (struct aicbt_patch_table *)vmalloc(sizeof(struct aicbt_patch_table));
-		memset(new, 0, sizeof(struct aicbt_patch_table));
-		if (head == NULL) {
-			head = new;
-			cur  = new;
-		} else {
-			cur->next = new;
-			cur = cur->next;
-		}
-
-		cur->name = (char *)vmalloc(sizeof(char) * 16);
-		memset(cur->name, 0, sizeof(char) * 16);
-		memcpy(cur->name, p, 16);
-		p += 16;
-
-		cur->type = *(uint32_t *)p;
-		p += 4;
-
-		cur->len = *(uint32_t *)p;
-		p += 4;
-
-		if((cur->type )  >= 1000 || cur->len == 0) {//Temp Workaround
-			cur->len = 0;
-		}else{
-			cur->data = (uint32_t *)vmalloc(sizeof(uint8_t) * cur->len * 8);
-			memset(cur->data, 0, sizeof(uint8_t) * cur->len * 8);
-			memcpy(cur->data, p, cur->len * 8);
-			p += cur->len * 8;
-		}
-	}
-
+	ret = aicbt_patch_table_parse(rawdata, size, &head);
 	vfree(rawdata);
+	if (ret) {
+		dev_err(dev, "patch table parse failed: %d\n", ret);
+		return NULL;
+	}
 
 	return head;
-
-err:
-	aicbt_patch_table_free(head);
-	if (rawdata)
-		vfree(rawdata);
-	return NULL;
 }
 
 struct aicbsp_info_t aicbsp_info = {
@@ -1459,12 +1518,18 @@ int aicbt_patch_table_load(struct aic_usb_dev *usbdev, struct aicbt_patch_table 
 	struct aicbt_patch_table *head, *p;
 	int ret = 0, i;
 	uint32_t *data = NULL;
+	size_t data_size;
 
 	head = _head;
 
 	for (p = head; p != NULL; p = p->next) {
 		data = p->data;
 		if(AICBT_PT_BTMODE == p->type){
+			if (p->len < 9 || !data) {
+				dev_err(usbdev->dev, "invalid BTMODE patch entry length\n");
+				ret = -EINVAL;
+				goto out;
+			}
 			*(data + 1)  = aicbsp_info.hwinfo < 0;
 			*(data + 3) = aicbsp_info.hwinfo;
 			*(data + 5)  = aicbsp_info.cpmode;
@@ -1486,21 +1551,34 @@ int aicbt_patch_table_load(struct aic_usb_dev *usbdev, struct aicbt_patch_table 
 		}
 		if (p->type == 0x06) {
 			char *data_s = (char *)p->data;
+			if (!data || p->len > (size_t)-1 / 8) {
+				dev_err(usbdev->dev, "invalid patch version entry length\n");
+				ret = -EINVAL;
+				goto out;
+			}
+			data_size = (size_t)p->len * 8;
+			if (!memchr(data_s, '\0', data_size)) {
+				dev_err(usbdev->dev, "unterminated patch version entry\n");
+				ret = -EINVAL;
+				goto out;
+			}
 			printk("patch version %s\n", data_s);
 			continue;
 		}
 		for (i = 0; i < p->len; i++) {
 			ret = rwnx_send_dbg_mem_write_req(usbdev, *data, *(data + 1));
 			if (ret != 0)
-				return ret;
+				goto out;
 			data += 2;
 		}
 		if (p->type == AICBT_PT_PWRON)
 			mdelay(100);
 		//	udelay(500);
 	}
+
+out:
 	aicbt_patch_table_free(head);
-	return 0;
+	return ret;
 }
 
 int aicbt_patch_info_unpack(struct aicbt_patch_info_t *patch_info, struct aicbt_patch_table *head_t)
@@ -1565,81 +1643,44 @@ int aicbt_patch_info_unpack(struct aicbt_patch_info_t *patch_info, struct aicbt_
 
 }
 
-int rwnx_plat_bin_fw_patch_table_upload_android(struct aic_usb_dev *usbdev, char *filename){
-    struct device *dev = usbdev->dev;
+int rwnx_plat_bin_fw_patch_table_upload_android(struct aic_usb_dev *usbdev,
+						char *filename)
+{
+	struct device *dev = usbdev->dev;
 	struct aicbt_patch_table *head = NULL;
-	struct aicbt_patch_table *new = NULL;
-	struct aicbt_patch_table *cur = NULL;
-   	 int size;
-	int ret = 0;
-   	uint8_t *rawdata=NULL;
-	uint8_t *p = NULL;
+	int size;
+	int ret;
+	uint8_t *rawdata = NULL;
 
-    /* load aic firmware */
-    size = aic_load_firmware((u32 **)&rawdata, filename, dev);
+	/* load aic firmware */
+	size = aic_load_firmware((u32 **)&rawdata, filename, dev);
 
 	/* Copy the file on the Embedded side */
-    printk("### Upload %s fw_patch_table, size=%d\n", filename, size);
+	dev_info(dev, "### Upload %s fw_patch_table, size=%d\n", filename, size);
 
-	if (size <= 0) {
-		printk("wrong size of firmware file\n");
-		ret = -1;
+	if (size <= 0 || !rawdata) {
+		dev_err(dev, "wrong size of firmware file\n");
+		ret = -EINVAL;
 		goto err;
 	}
 
-	p = rawdata;
-
-	if (memcmp(p, AICBT_PT_TAG, sizeof(AICBT_PT_TAG) < 16 ? sizeof(AICBT_PT_TAG) : 16)) {
-		printk("TAG err\n");
-		ret = -1;
-		goto err;
-	}
-	p += 16;
-
-	while (p - rawdata < size) {
-		//printk("size = %d  p - rawdata = %d \r\n", size, p - rawdata);
-		new = (struct aicbt_patch_table *)vmalloc(sizeof(struct aicbt_patch_table));
-		memset(new, 0, sizeof(struct aicbt_patch_table));
-		if (head == NULL) {
-			head = new;
-			cur  = new;
-		} else {
-			cur->next = new;
-			cur = cur->next;
-		}
-
-		cur->name = (char *)vmalloc(sizeof(char) * 16);
-		memset(cur->name, 0, sizeof(char) * 16);
-		memcpy(cur->name, p, 16);
-		p += 16;
-
-		cur->type = *(uint32_t *)p;
-		p += 4;
-
-		cur->len = *(uint32_t *)p;
-		p += 4;
-
-		if((cur->type )  >= 1000 || cur->len == 0) {//Temp Workaround
-			cur->len = 0;
-		}else{
-			cur->data = (uint32_t *)vmalloc(sizeof(uint8_t) * cur->len * 8);
-			memset(cur->data, 0, sizeof(uint8_t) * cur->len * 8);
-			memcpy(cur->data, p, cur->len * 8);
-			p += cur->len * 8;
-		}
-	}
-
+	ret = aicbt_patch_table_parse(rawdata, size, &head);
 	vfree(rawdata);
-	aicbt_patch_table_load(usbdev, head);
-	printk("fw_patch_table download complete\n\n");
+	rawdata = NULL;
+	if (ret)
+		return ret;
 
-	return ret;
+	ret = aicbt_patch_table_load(usbdev, head);
+	if (ret)
+		return ret;
+
+	dev_info(dev, "fw_patch_table download complete\n\n");
+
+	return 0;
+
 err:
-	//aicbt_patch_table_free(&head);
-
-	if (rawdata){
+	if (rawdata)
 		vfree(rawdata);
-	}
 	return ret;
 }
 
