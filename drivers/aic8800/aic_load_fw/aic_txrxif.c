@@ -279,6 +279,9 @@ static void aicwf_recvframe_queue_deinit(struct list_head *q)
 
 void aicwf_rx_deinit(struct aicwf_rx_priv* rx_priv)
 {
+    if (!rx_priv)
+        return;
+
     //struct reord_ctrl_info *reord_info, *tmp;
     aicwf_frame_queue_flush(&rx_priv->rxq);
     aicwf_recvframe_queue_deinit(&rx_priv->rxframes_freequeue);
@@ -293,7 +296,6 @@ void aicwf_rx_deinit(struct aicwf_rx_priv* rx_priv)
     }
 
     kfree(rx_priv);
-    rx_priv = NULL;
 }
 
 bool aicwf_rxframe_enqueue(struct device *dev, struct frame_queue *q, struct sk_buff *pkt)
