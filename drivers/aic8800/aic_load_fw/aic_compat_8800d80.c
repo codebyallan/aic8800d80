@@ -1,3 +1,6 @@
+#include <linux/errno.h>
+#include <linux/slab.h>
+
 #include "aic_txrxif.h"
 #include "aicwf_usb.h"
 #include "aicbluetooth.h"
@@ -578,12 +581,17 @@ int aicfw_download_fw_8800d80(struct aic_usb_dev *usb_dev)
             data & mask = "0x46 0x00" 0x00 0x00 0x00 0x00 0x00 0x00 0x00 "0x30 0xff 0xff 0x43 0x52 0x45 0x4c 0x42"
             using data & mask value condition to wakeup host_wake_bt gpio
 */
-            struct ble_wakeup_param_t* wakeup_param = (struct ble_wakeup_param_t*)kmalloc(sizeof(struct ble_wakeup_param_t), GFP_KERNEL);
-            uint32_t *write_blocks = (uint32_t *)wakeup_param;
+            struct ble_wakeup_param_t* wakeup_param;
+            uint32_t *write_blocks;
+
+            wakeup_param = kzalloc(sizeof(*wakeup_param), GFP_KERNEL);
+            if (!wakeup_param) {
+                return -ENOMEM;
+            }
+            write_blocks = (uint32_t *)wakeup_param;
 
             printk("%s ble scan wakeup \r\n", __func__);
 
-            memset(wakeup_param, 0, sizeof(struct ble_wakeup_param_t));
             rwnx_plat_bin_fw_upload_android(usb_dev, RAM_FW_BLE_SCAN_WAKEUP_ADDR_8800D80, FW_BLE_SCAN_AD_FILTER_NAME);
             wakeup_param->magic_num = 0x53454C42;//magic_num
             wakeup_param->delay_scan_to = 1000;//delay start scan time(ms)
@@ -702,7 +710,7 @@ int aicfw_download_fw_8800d80(struct aic_usb_dev *usb_dev)
 				wakeup_param->ad_filter[4].wl_addr.addr[5] = 0;
 			}
 
-            for(i = 0; i < (sizeof(struct ble_wakeup_param_t)/4 +1); i++){
+            for(i = 0; i < sizeof(*wakeup_param) / sizeof(*write_blocks); i++){
                 printk("write_blocks[%d]:0x%08X \r\n", i, write_blocks[i]);
                 rwnx_send_dbg_mem_write_req(usb_dev, 0x15FE00 + (4 * i), write_blocks[i]);
             }
