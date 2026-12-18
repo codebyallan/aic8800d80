@@ -1,4 +1,5 @@
 #include <linux/version.h>
+#include <linux/kernel.h>
 #include <linux/fs_struct.h>
 #include <linux/vmalloc.h>
 #include "aicbluetooth_cmds.h"
@@ -1356,12 +1357,41 @@ static const char *aicbt_find_tag(const u8 *file_data, unsigned int file_size,
     return NULL;
 }
 
+static int aicbt_parse_config_value(const char *file_data, unsigned int file_size,
+                                    const char *value_start, unsigned int base,
+                                    u32 *value)
+{
+    char value_buf[12];
+    const char *file_end = file_data + file_size;
+    unsigned int value_len = 0;
+
+    if (value_start < file_data || value_start >= file_end) {
+        return -EINVAL;
+    }
+
+    while (value_start < file_end && *value_start != ' ' && *value_start != '\t' &&
+           *value_start != '\r' && *value_start != '\n' && *value_start != '\0' &&
+           *value_start != '#' && *value_start != ';') {
+        if (value_len >= sizeof(value_buf) - 1) {
+            return -EINVAL;
+        }
+        value_buf[value_len++] = *value_start++;
+    }
+
+    if (!value_len) {
+        return -EINVAL;
+    }
+    value_buf[value_len] = '\0';
+
+    return kstrtou32(value_buf, base, value);
+}
+
 void aicbt_parse_config(struct aic_usb_dev *usbdev, const char *filename)
 {
     struct device *dev = usbdev->dev;
     u32 *dst = NULL;
     int size;
-    const u8 *tag_ptr;
+    const char *tag_ptr;
     u32 tmp_val;
     //char *filename = "aicbt.conf";
 
@@ -1375,7 +1405,8 @@ void aicbt_parse_config(struct aic_usb_dev *usbdev, const char *filename)
 
     tag_ptr = aicbt_find_tag((char*)dst, size, "BTMODE=", strlen("0"));
     if (tag_ptr) {
-        if (sscanf(tag_ptr, "%x", &aicbt_info[usbdev->chipid].btmode) != 1 ||
+        if (aicbt_parse_config_value((const char*)dst, size, tag_ptr, 16,
+                                     &aicbt_info[usbdev->chipid].btmode) ||
             aicbt_info[usbdev->chipid].btmode > AICBT_BTMODE_BT_ONLY_COANT) {
             aicbt_info[usbdev->chipid].btmode = AICBT_BTMODE_DEFAULT;
             AICWFDBG(LOGERROR, "BTMODE invalid, use default %02X\n", AICBT_BTMODE_DEFAULT);
@@ -1386,7 +1417,8 @@ void aicbt_parse_config(struct aic_usb_dev *usbdev, const char *filename)
 
     tag_ptr = aicbt_find_tag((char*)dst, size, "BTPORT=", strlen("0"));
     if (tag_ptr) {
-        if (sscanf(tag_ptr, "%x", &aicbt_info[usbdev->chipid].btport) != 1 ||
+        if (aicbt_parse_config_value((const char*)dst, size, tag_ptr, 16,
+                                     &aicbt_info[usbdev->chipid].btport) ||
             aicbt_info[usbdev->chipid].btport > AICBT_BTPORT_UART) {
             aicbt_info[usbdev->chipid].btport = AICBT_BTPORT_DEFAULT;
         }
@@ -1396,7 +1428,7 @@ void aicbt_parse_config(struct aic_usb_dev *usbdev, const char *filename)
 
     tag_ptr = aicbt_find_tag((char*)dst, size, "UART_BAUD=", 0);
     if (tag_ptr) {
-        if (sscanf(tag_ptr, "%u", &tmp_val) == 1) {
+        if (!aicbt_parse_config_value((const char*)dst, size, tag_ptr, 10, &tmp_val)) {
             if(tmp_val >= AICBT_UART_BAUD_115200 && tmp_val <= AICBT_UART_BAUD_3_25M) {
                 aicbt_info[usbdev->chipid].uart_baud = tmp_val;
             } else {
@@ -1411,7 +1443,8 @@ void aicbt_parse_config(struct aic_usb_dev *usbdev, const char *filename)
     }
     tag_ptr = aicbt_find_tag((char*)dst, size, "UART_FC=", strlen("0"));
     if (tag_ptr) {
-        if (sscanf(tag_ptr, "%x", &aicbt_info[usbdev->chipid].uart_flowctrl) != 1 ||
+        if (aicbt_parse_config_value((const char*)dst, size, tag_ptr, 16,
+                                     &aicbt_info[usbdev->chipid].uart_flowctrl) ||
             aicbt_info[usbdev->chipid].uart_flowctrl > AICBT_UART_FLOWCTRL_ENABLE) {
             aicbt_info[usbdev->chipid].uart_flowctrl = AICBT_UART_FC_DEFAULT;
         }
@@ -1421,7 +1454,8 @@ void aicbt_parse_config(struct aic_usb_dev *usbdev, const char *filename)
 
     tag_ptr = aicbt_find_tag((char*)dst, size, "LPM_ENABLE=", strlen("0"));
     if (tag_ptr) {
-        if (sscanf(tag_ptr, "%x", &aicbt_info[usbdev->chipid].lpm_enable) != 1 ||
+        if (aicbt_parse_config_value((const char*)dst, size, tag_ptr, 16,
+                                     &aicbt_info[usbdev->chipid].lpm_enable) ||
             aicbt_info[usbdev->chipid].lpm_enable > 1) {
             aicbt_info[usbdev->chipid].lpm_enable = AICBT_LPM_ENABLE_DEFAULT;
         }
@@ -1430,8 +1464,8 @@ void aicbt_parse_config(struct aic_usb_dev *usbdev, const char *filename)
     }
     tag_ptr = aicbt_find_tag((char*)dst, size, "TXPWR_LVL=", strlen("0x6F2F"));
     if (tag_ptr) {
-        if (sscanf(tag_ptr, "%08x", &tmp_val) == 1) {
-            if (tmp_val >= 0 || tmp_val <= 0X7F7F) {
+        if (!aicbt_parse_config_value((const char*)dst, size, tag_ptr, 16, &tmp_val)) {
+            if (tmp_val <= 0x7F7F) {
                 aicbt_info[usbdev->chipid].txpwr_lvl = tmp_val;
             } else {
                 aicbt_info[usbdev->chipid].txpwr_lvl = AICBT_TXPWR_LVL_DEFAULT;

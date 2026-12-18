@@ -38,6 +38,94 @@ class FirmwareTests(unittest.TestCase):
         self.assertEqual(len(declared), len(set(declared)))
         self.assertEqual(set(declared), expected)
 
+    def test_bluetooth_config_values_are_bounded(self):
+        source = (ROOT / "drivers/aic8800/aic_load_fw/aicbluetooth.c").read_text()
+        find_tag = function(source, "static const char *aicbt_find_tag(")
+        parse_value = function(source, "static int aicbt_parse_config_value(")
+        parse_config = function(source, "void aicbt_parse_config(")
+        prelude = r'''
+#include <assert.h>
+#include <errno.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+typedef uint8_t u8;
+typedef uint32_t u32;
+#define RWNX_DBG(...) ((void)0)
+#define AICWFDBG(...) ((void)0)
+#define RWNX_FN_ENTRY_STR ""
+#define LOGERROR 0
+#define LOGINFO 0
+#define AICBT_BTMODE_DEFAULT 0
+#define AICBT_BTMODE_BT_ONLY_COANT 5
+#define AICBT_BTPORT_DEFAULT 2
+#define AICBT_BTPORT_UART 2
+#define AICBT_UART_BAUD_115200 115200
+#define AICBT_UART_BAUD_3_25M 3250000
+#define AICBT_UART_BAUD_DEFAULT 1500000
+#define AICBT_UART_FC_DEFAULT 1
+#define AICBT_UART_FLOWCTRL_ENABLE 1
+#define AICBT_LPM_ENABLE_DEFAULT 0
+#define AICBT_TXPWR_LVL_DEFAULT 0x6020
+struct device {};
+struct aic_usb_dev { struct device *dev; int chipid; };
+struct aicbt_info {
+    u32 btmode, btport, uart_baud, uart_flowctrl, lpm_enable, txpwr_lvl;
+};
+static struct aicbt_info aicbt_info[1];
+static const char *config_data;
+static int config_size;
+static int aic_load_firmware(u32 **buffer, const char *filename, struct device *dev) {
+    *buffer = (u32 *)config_data;
+    return config_size;
+}
+static void vfree(void *buffer) {}
+static int kstrtou32(const char *text, unsigned int base, u32 *value) {
+    char *end;
+    unsigned long parsed;
+    errno = 0;
+    parsed = strtoul(text, &end, base);
+    if (errno || end == text || *end != '\0' || parsed > UINT32_MAX)
+        return -EINVAL;
+    *value = (u32)parsed;
+    return 0;
+}
+'''
+        checks = r'''
+static void parse_without_terminator(const char *data, size_t size) {
+    char *buffer = malloc(size);
+    struct aic_usb_dev usb = { .dev = NULL, .chipid = 0 };
+    assert(buffer != NULL);
+    memcpy(buffer, data, size);
+    config_data = buffer;
+    config_size = size;
+    aicbt_parse_config(&usb, "aicbt.conf");
+    free(buffer);
+}
+int main(void) {
+    static const char valid[] = "TXPWR_LVL=00006020 # power level";
+    static const char too_large[] = "TXPWR_LVL=FFFFFFFF";
+    static const char value_at_eof[] = "TXPWR_LVL=F";
+    static const char empty_at_eof[] = "TXPWR_LVL=";
+    parse_without_terminator(valid, sizeof(valid) - 1);
+    assert(aicbt_info[0].txpwr_lvl == 0x6020);
+    parse_without_terminator(too_large, sizeof(too_large) - 1);
+    assert(aicbt_info[0].txpwr_lvl == AICBT_TXPWR_LVL_DEFAULT);
+    parse_without_terminator(value_at_eof, sizeof(value_at_eof) - 1);
+    assert(aicbt_info[0].txpwr_lvl == 0xF);
+    parse_without_terminator(empty_at_eof, sizeof(empty_at_eof) - 1);
+    assert(aicbt_info[0].txpwr_lvl == AICBT_TXPWR_LVL_DEFAULT);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="aic-bt-config-test-") as temp:
+            c_file = Path(temp) / "bt_config.c"
+            binary = Path(temp) / "bt_config"
+            c_file.write_text(prelude + find_tag + parse_value + parse_config + checks)
+            subprocess.run([os.environ.get("CC", "cc"), "-std=gnu11", "-o",
+                            str(binary), str(c_file)], check=True)
+            subprocess.run([str(binary)], check=True)
+
     @unittest.skipUnless(args.modules, "pass --modules to inspect built modules")
     def test_built_modules_declare_installed_files(self):
         expected = {p.relative_to(ROOT / "fw").as_posix()
