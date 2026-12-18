@@ -38,6 +38,42 @@ class FirmwareTests(unittest.TestCase):
         self.assertEqual(len(declared), len(set(declared)))
         self.assertEqual(set(declared), expected)
 
+    def test_pairing_id_count_is_bounded(self):
+        source = (ROOT / "drivers/aic8800/aic_load_fw/aicwf_usb.c").read_text()
+        parser = function(source, "static int get_paring_ids(")
+        prelude = r'''
+#include <assert.h>
+#include <errno.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#define MAX_PARING_IDS 8
+#define printk(...) ((void)0)
+static uint32_t rwnx_atoli(char *value) {
+    return (uint32_t)strtoul(value, NULL, 16);
+}
+'''
+        checks = r'''
+int main(void) {
+    uint32_t ids[9] = {0};
+    ids[8] = 0xfeed;
+    assert(get_paring_ids("", ids) == 0);
+    assert(get_paring_ids("1234", ids) == 1 && ids[0] == 0x1234);
+    assert(get_paring_ids("0001,0002,0003,0004,0005,0006,0007,0008", ids) == 8);
+    assert(ids[0] == 1 && ids[7] == 8);
+    assert(get_paring_ids("0001,0002,0003,0004,0005,0006,0007,0008,0009", ids) == -EINVAL);
+    assert(ids[8] == 0xfeed);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="aic-paring-ids-test-") as temp:
+            c_file = Path(temp) / "paring_ids.c"
+            binary = Path(temp) / "paring_ids"
+            c_file.write_text(prelude + parser + checks)
+            subprocess.run([os.environ.get("CC", "cc"), "-std=gnu11", "-o",
+                            str(binary), str(c_file)], check=True)
+            subprocess.run([str(binary)], check=True)
+
     @unittest.skipUnless(args.modules, "pass --modules to inspect built modules")
     def test_built_modules_declare_installed_files(self):
         expected = {p.relative_to(ROOT / "fw").as_posix()
