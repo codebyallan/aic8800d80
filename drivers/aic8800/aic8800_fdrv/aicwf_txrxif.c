@@ -115,32 +115,48 @@ int aicwf_bus_init(uint bus_hdrlen, struct device *dev)
 
 #ifdef AICWF_SDIO_SUPPORT
     bus_if->bustx_thread = kthread_run(sdio_bustx_thread, (void *)bus_if, "aicwf_bustx_thread");
+    if (IS_ERR(bus_if->bustx_thread)) {
+        ret = PTR_ERR(bus_if->bustx_thread);
+        bus_if->bustx_thread = NULL;
+        AICWFDBG(LOGERROR, "aicwf_bustx_thread run fail\n");
+        goto fail;
+    }
+
     bus_if->busrx_thread = kthread_run(sdio_busrx_thread, (void *)bus_if->bus_priv.sdio->rx_priv, "aicwf_busrx_thread");
+    if (IS_ERR(bus_if->busrx_thread)) {
+        ret = PTR_ERR(bus_if->busrx_thread);
+        bus_if->busrx_thread = NULL;
+        AICWFDBG(LOGERROR, "aicwf_busrx_thread run fail\n");
+        goto fail;
+    }
 #endif
 #ifdef AICWF_USB_SUPPORT
     bus_if->busrx_thread = kthread_run(usb_busrx_thread, (void *)bus_if->bus_priv.usb->rx_priv, "aicwf_busrx_thread");
-    bus_if->bustx_thread = kthread_run(usb_bustx_thread, (void *)bus_if, "aicwf_bustx_thread");
+    if (IS_ERR(bus_if->busrx_thread)) {
+        ret = PTR_ERR(bus_if->busrx_thread);
+        bus_if->busrx_thread = NULL;
+        AICWFDBG(LOGERROR, "aicwf_busrx_thread run fail\n");
+        goto fail;
+    }
 
-#if 1
-	//waiting for rx/tx thread init finish
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 14, 0)
-	while(bus_if->busrx_thread->__state != TASK_INTERRUPTIBLE ||
-		bus_if->bustx_thread->__state != TASK_INTERRUPTIBLE)
-#else
-	while(bus_if->busrx_thread->state != TASK_INTERRUPTIBLE ||
-		bus_if->bustx_thread->state != TASK_INTERRUPTIBLE)
-#endif
-	{
-		AICWFDBG(LOGINFO, "%s waiting for rx/tx thread init finish \r\n", __func__);
-		msleep(100);
-	}
-	//waiting for rx/tx thread Initialization finish
-#endif
-	
+    bus_if->bustx_thread = kthread_run(usb_bustx_thread, (void *)bus_if, "aicwf_bustx_thread");
+    if (IS_ERR(bus_if->bustx_thread)) {
+        ret = PTR_ERR(bus_if->bustx_thread);
+        bus_if->bustx_thread = NULL;
+        AICWFDBG(LOGERROR, "aicwf_bustx_thread run fail\n");
+        goto fail;
+    }
+
 #ifdef CONFIG_USB_MSG_IN_EP
 	if(bus_if->bus_priv.usb->msg_in_pipe)
 	{
 		bus_if->msg_busrx_thread = kthread_run(usb_msg_busrx_thread, (void *)bus_if->bus_priv.usb->rx_priv, "aicwf_msg_busrx_thread");
+		if (IS_ERR(bus_if->msg_busrx_thread)) {
+			ret = PTR_ERR(bus_if->msg_busrx_thread);
+			bus_if->msg_busrx_thread = NULL;
+			txrx_err("aicwf_msg_busrx_thread run fail\n");
+			goto fail;
+		}
 	}
 #endif
 
@@ -157,37 +173,11 @@ int aicwf_bus_init(uint bus_hdrlen, struct device *dev)
 		(void(*)(unsigned long))aicwf_tasklet_tx_process,
 		(unsigned long)(bus_if->bus_priv.usb));
 #endif
-
-
-#endif
-
-    if (IS_ERR(bus_if->bustx_thread)) {
-        bus_if->bustx_thread  = NULL;
-        AICWFDBG(LOGERROR, "aicwf_bustx_thread run fail\n");
-        goto fail;
-    }
-
-    if (IS_ERR(bus_if->busrx_thread)) {
-        bus_if->busrx_thread  = NULL;
-        AICWFDBG(LOGERROR, "aicwf_bustx_thread run fail\n");
-        goto fail;
-    }
-
-#ifdef CONFIG_USB_MSG_IN_EP
-	if(bus_if->bus_priv.usb->msg_in_pipe){
-		if (IS_ERR(bus_if->msg_busrx_thread)) {
-			bus_if->msg_busrx_thread  = NULL;
-			txrx_err("aicwf_msg_busrx_thread run fail\n");
-			goto fail;
-		}
-	}
 #endif
 
 
     return ret;
 fail:
-    aicwf_bus_deinit(dev);
-
     return ret;
 }
 
