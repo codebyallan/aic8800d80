@@ -1083,68 +1083,85 @@ void rwnx_plat_userconfig_set_value(char *command, char *value){
 	}
 }
 
-void rwnx_plat_userconfig_parsing(char *buffer, int size){
-    int i = 0;
-	int parse_state = 0;
-	char command[30];
-	char value[100];
-	int char_counter = 0;
+static void rwnx_plat_userconfig_process_line(const char *function_name,
+					      char *command, char *value,
+					      int parse_state, int invalid)
+{
+	if (!invalid && command[0] != 0 && value[0] != 0) {
+		if (parse_state == PRINT) {
+			printk("%s:%s\r\n", function_name, value);
+		} else if (parse_state == GET_VALUE) {
+			rwnx_plat_userconfig_set_value(command, value);
+		}
+	}
+}
 
-	memset(command, 0, 30);
-	memset(value, 0, 100);
+void rwnx_plat_userconfig_parsing(char *buffer, int size)
+{
+	int i;
+	int parse_state = INIT;
+	int command_len = 0;
+	int value_len = 0;
+	int invalid = 0;
+	char command[30] = { 0 };
+	char value[100] = { 0 };
 
-    for(i = 0; i < size; i++){
-
-		//Send command or print nvram log when char is \r or \n
-		if(buffer[i] == 0x0a || buffer[i] == 0x0d){
-			if(command[0] != 0 && value[0] != 0){
-				if(parse_state == PRINT){
-					printk("%s:%s\r\n", __func__, value);
-				}else if(parse_state == GET_VALUE){
-					rwnx_plat_userconfig_set_value(command, value);
-				}
-			}
-			//Reset command value and char_counter
-			memset(command, 0, 30);
-			memset(value, 0, 100);
-			char_counter = 0;
+	for (i = 0; i < size; i++) {
+		if (buffer[i] == '\n' || buffer[i] == '\r') {
+			rwnx_plat_userconfig_process_line(__func__, command, value,
+							 parse_state, invalid);
+			memset(command, 0, sizeof(command));
+			memset(value, 0, sizeof(value));
+			command_len = 0;
+			value_len = 0;
+			invalid = 0;
 			parse_state = INIT;
 			continue;
 		}
 
-		//Switch parser state
-		if(parse_state == INIT){
-			if(buffer[i] == '#'){
+		if (invalid)
+			continue;
+
+		if (parse_state == INIT) {
+			if (buffer[i] == '#') {
 				parse_state = PRINT;
 				continue;
-			}else if(buffer[i] == 0x0a || buffer[i] == 0x0d){
-				parse_state = INIT;
-				continue;
-			}else{
-				parse_state = CMD;
 			}
+			parse_state = CMD;
 		}
 
-		//Fill data to command and value
-		if(parse_state == PRINT){
+		if (parse_state == PRINT) {
 			command[0] = 0x01;
-			value[char_counter] = buffer[i];
-			char_counter++;
-		}else if(parse_state == CMD){
-			if(command[0] != 0 && buffer[i] == '='){
-				parse_state = GET_VALUE;
-				char_counter = 0;
+			if (value_len >= sizeof(value) - 1) {
+				invalid = 1;
 				continue;
 			}
-			command[char_counter] = buffer[i];
-			char_counter++;
-		}else if(parse_state == GET_VALUE){
-			value[char_counter] = buffer[i];
-			char_counter++;
+			value[value_len++] = buffer[i];
+			value[value_len] = '\0';
+		} else if (parse_state == CMD) {
+			if (command_len > 0 && buffer[i] == '=') {
+				parse_state = GET_VALUE;
+				value_len = 0;
+				continue;
+			}
+			if (command_len >= sizeof(command) - 1) {
+				invalid = 1;
+				continue;
+			}
+			command[command_len++] = buffer[i];
+			command[command_len] = '\0';
+		} else if (parse_state == GET_VALUE) {
+			if (value_len >= sizeof(value) - 1) {
+				invalid = 1;
+				continue;
+			}
+			value[value_len++] = buffer[i];
+			value[value_len] = '\0';
 		}
 	}
 
-
+	rwnx_plat_userconfig_process_line(__func__, command, value, parse_state,
+					  invalid);
 }
 
 int rwnx_plat_userconfig_upload_android(struct aic_usb_dev *usbdev, char *filename){
