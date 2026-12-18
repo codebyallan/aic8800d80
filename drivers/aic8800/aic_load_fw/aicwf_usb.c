@@ -101,39 +101,6 @@ static void aicwf_usb_rx_buf_put(struct aic_usb_dev *usb_dev, struct aicwf_usb_b
     spin_unlock_irqrestore(&usb_dev->rx_free_lock, flags);
 }
 
-static void aicwf_usb_tx_complete(struct urb *urb)
-{
-    unsigned long flags;
-    struct aicwf_usb_buf *usb_buf = (struct aicwf_usb_buf *) urb->context;
-    struct aic_usb_dev *usb_dev = usb_buf->usbdev;
-    struct sk_buff *skb;
-
-    if (usb_buf->cfm == false) {
-        skb = usb_buf->skb;
-        dev_kfree_skb_any(skb);
-    }
-    #if !defined CONFIG_USB_NO_TRANS_DMA_MAP
-    else {
-        u8 *buf;
-        buf = (u8 *)usb_buf->skb;
-        kfree(buf);
-    }
-    #endif
-    usb_buf->skb = NULL;
-
-    aicwf_usb_tx_queue(usb_dev, &usb_dev->tx_free_list, usb_buf,
-                    &usb_dev->tx_free_count, &usb_dev->tx_free_lock);
-
-    spin_lock_irqsave(&usb_dev->tx_flow_lock, flags);
-    if (usb_dev->tx_free_count > AICWF_USB_TX_HIGH_WATER) {
-        if (usb_dev->tbusy) {
-            usb_dev->tbusy = false;
-            aicwf_usb_tx_flowctrl(usb_dev, false);
-        }
-    }
-    spin_unlock_irqrestore(&usb_dev->tx_flow_lock, flags);
-    }
-
 static void aicwf_usb_rx_complete(struct urb *urb)
 {
     struct aicwf_usb_buf *usb_buf = (struct aicwf_usb_buf *) urb->context;
@@ -558,57 +525,9 @@ static void aicwf_usb_state_change(struct aic_usb_dev *usb_dev, int state)
 
 static int aicwf_usb_bus_txdata(struct device *dev, struct sk_buff *skb)
 {
-    u8 *buf = NULL;
-    u16 buf_len = 0;
-    struct aicwf_usb_buf *usb_buf;
-    int ret = 0;
-    unsigned long flags;
-    struct aicwf_bus *bus_if = dev_get_drvdata(dev);
-    struct aic_usb_dev *usb_dev = bus_if->bus_priv.usb;
-    bool need_cfm = false;
-
-    if (usb_dev->state != USB_UP_ST) {
-        usb_err("usb state is not up!\n");
-        dev_kfree_skb_any(skb);
-        return -EIO;
-    }
-
-    usb_buf = aicwf_usb_tx_dequeue(usb_dev, &usb_dev->tx_free_list,
-                        &usb_dev->tx_free_count, &usb_dev->tx_free_lock);
-    if (!usb_buf) {
-        usb_err("free:%d, post:%d\n", usb_dev->tx_free_count, usb_dev->tx_post_count);
-        dev_kfree_skb_any(skb);
-        ret = -ENOMEM;
-        goto flow_ctrl;
-    }
-
-    usb_buf->usbdev = usb_dev;
-    if (need_cfm)
-        usb_buf->cfm = true;
-    else
-        usb_buf->cfm = false;
-    usb_fill_bulk_urb(usb_buf->urb, usb_dev->udev, usb_dev->bulk_out_pipe,
-                buf, buf_len, aicwf_usb_tx_complete, usb_buf);
-    #if defined CONFIG_USB_NO_TRANS_DMA_MAP
-    usb_buf->urb->transfer_dma = usb_buf->data_dma_trans_addr;
-    usb_buf->urb->transfer_flags |= URB_NO_TRANSFER_DMA_MAP;
-    #endif
-    usb_buf->urb->transfer_flags |= URB_ZERO_PACKET;
-
-    aicwf_usb_tx_queue(usb_dev, &usb_dev->tx_post_list, usb_buf,
-                    &usb_dev->tx_post_count, &usb_dev->tx_post_lock);
-    complete(&bus_if->bustx_trgg);
-    ret = 0;
-
-    flow_ctrl:
-    spin_lock_irqsave(&usb_dev->tx_flow_lock, flags);
-    if (usb_dev->tx_free_count < AICWF_USB_TX_LOW_WATER) {
-        usb_dev->tbusy = true;
-        aicwf_usb_tx_flowctrl(usb_dev, true);
-    }
-    spin_unlock_irqrestore(&usb_dev->tx_flow_lock, flags);
-
-    return ret;
+    dev_err(dev, "frame TX is not supported by aic_load_fw\n");
+    dev_kfree_skb_any(skb);
+    return -EOPNOTSUPP;
 }
 
 static int aicwf_usb_bus_start(struct device *dev)
