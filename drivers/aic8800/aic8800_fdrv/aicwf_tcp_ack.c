@@ -46,7 +46,8 @@ void tcp_ack_timeout(struct timer_list *t)
 
 	write_seqlock_bh(&ack_info->seqlock);
 	msg = ack_info->msgbuf;
-	if (ack_info->busy && msg && !ack_info->in_send_msg) {
+	if (atomic_read(&ack_m->enable) && ack_info->busy && msg &&
+	    !ack_info->in_send_msg) {
 		ack_info->msgbuf = NULL;
 		ack_info->drop_cnt = 0;
 		ack_info->in_send_msg = msg;
@@ -106,14 +107,15 @@ void tcp_ack_deinit(struct rwnx_hw *priv)
 		drop_msg = NULL;
 
 		write_seqlock_bh(&ack_m->ack_info[i].seqlock);
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0))
-	    timer_delete(&ack_m->ack_info[i].timer);
-#else
-		del_timer(&ack_m->ack_info[i].timer);
-#endif
 		drop_msg = ack_m->ack_info[i].msgbuf;
 		ack_m->ack_info[i].msgbuf = NULL;
 		write_sequnlock_bh(&ack_m->ack_info[i].seqlock);
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0))
+		timer_delete_sync(&ack_m->ack_info[i].timer);
+#else
+		del_timer_sync(&ack_m->ack_info[i].timer);
+#endif
 
 		if (drop_msg)
 			intf_tcp_drop_msg(priv, drop_msg);//drop skb
@@ -422,12 +424,14 @@ int tcp_ack_handle(struct msg_buf *new_msgbuf,
 #else
 			del_timer(&ack_info->timer);
 #endif
-		} else {
+		} else if (atomic_read(&ack_m->enable)) {
 			ret = 1;
 			ack_info->msgbuf = new_msgbuf;
 			if (!timer_pending(&ack_info->timer))
 				mod_timer(&ack_info->timer,
 					  (jiffies + msecs_to_jiffies(5)));
+		} else {
+			ret = 0;
 		}
 	} else {
 		printk("%s before ack: %d, %d\n",
@@ -489,12 +493,14 @@ int tcp_ack_handle_new(struct msg_buf *new_msgbuf,
 #else
 			del_timer(&ack_info->timer);
 #endif
-		}else{
+		}else if (atomic_read(&ack_m->enable)) {
 			ret = 1;
 			ack_info->msgbuf = new_msgbuf;
 			if (!timer_pending(&ack_info->timer))
 				mod_timer(&ack_info->timer,
 					  (jiffies + msecs_to_jiffies(5)));
+		} else {
+			ret = 0;
 		}
 		
 		//ret = 1;
@@ -565,6 +571,9 @@ int filter_send_tcp_ack(struct rwnx_hw *priv,
 	struct tcp_ack_msg *ack;
 	struct tcp_ack_info *ack_info;
 	struct tcp_ack_manage *ack_m = &priv->ack_m;
+
+	if (!atomic_read(&ack_m->enable))
+		return 0;
 
 	tcp_ack_update(ack_m);
 	drop = tcp_check_ack(buf, &ack_msg, &win_scale);

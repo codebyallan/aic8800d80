@@ -9589,6 +9589,9 @@ if(rwnx_hw->wiphy){
 err_register_wiphy:
 err_lmac_reqs:
     AICWFDBG(LOGERROR, "err_lmac_reqs\n");
+#ifdef CONFIG_FILTER_TCP_ACK
+    tcp_ack_deinit(rwnx_hw);
+#endif
     flush_workqueue(rwnx_hw->apmStaloss_wq);
     destroy_workqueue(rwnx_hw->apmStaloss_wq);
     //rwnx_fw_trace_dump(rwnx_hw);
@@ -9619,6 +9622,10 @@ void rwnx_cfg80211_deinit(struct rwnx_hw *rwnx_hw)
     rwnx_hw->fwlog_en = 0;
     rwnx_hw->scanning = 0;
     rwnx_hw->p2p_working = 0;
+
+#ifdef CONFIG_FILTER_TCP_ACK
+    tcp_ack_deinit(rwnx_hw);
+#endif
 
 #ifdef CONFIG_BAND_STEERING
 	aicwf_nl_deinit();
@@ -9677,9 +9684,6 @@ void rwnx_cfg80211_deinit(struct rwnx_hw *rwnx_hw)
     rwnx_radar_detection_deinit(&rwnx_hw->radar);
     rwnx_platform_off(rwnx_hw, NULL);
     kmem_cache_destroy(rwnx_hw->sw_txhdr_cache);
-#ifdef CONFIG_FILTER_TCP_ACK
-    tcp_ack_deinit(rwnx_hw);
-#endif
     aicwf_wakeup_lock_deinit(rwnx_hw);
 
 	if(rwnx_hw->wiphy){
