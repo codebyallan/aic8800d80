@@ -4007,6 +4007,8 @@ void rwnx_platform_deinit(struct rwnx_hw *rwnx_hw)
 #elif defined CONFIG_RWNX_FHOST
     rwnx_fhost_deinit(rwnx_hw);
 #endif
+
+    rwnx_hw->plat->enabled = false;
 }
 
 /**
