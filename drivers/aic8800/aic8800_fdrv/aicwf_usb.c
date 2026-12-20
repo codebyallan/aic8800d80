@@ -2539,15 +2539,15 @@ static void aicwf_usb_disconnect(struct usb_interface *intf)
             (struct aic_usb_dev *) usb_get_intfdata(intf);
     AICWFDBG(LOGINFO, "%s Enter\r\n", __func__);
 
-	if(g_rwnx_plat->wait_disconnect_cb == false){
+    if (!usb_dev) {
+        AICWFDBG(LOGERROR, "%s usb_dev is null \r\n", __func__);
+        return;
+    }
+
+	if(!g_rwnx_plat || g_rwnx_plat->wait_disconnect_cb == false){
 		atomic_set(&aicwf_deinit_atomic, 0);
 		down(&aicwf_deinit_sem);
 	}
-
-    if (!usb_dev){
-		AICWFDBG(LOGERROR, "%s usb_dev is null \r\n", __func__);
-        return;
-    }
 
 #if 0
 	if(timer_pending(&usb_dev->rwnx_hw->p2p_alive_timer) && usb_dev->rwnx_hw->is_p2p_alive == 1){
@@ -2754,6 +2754,7 @@ void aicwf_usb_exit(void)
 	//mdelay(500);
 	if(g_rwnx_plat){
     	kfree(g_rwnx_plat);
+		g_rwnx_plat = NULL;
 	}
 	
 	AICWFDBG(LOGINFO, "%s exit\r\n", __func__);
